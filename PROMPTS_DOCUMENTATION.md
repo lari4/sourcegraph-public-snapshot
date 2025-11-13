@@ -1032,3 +1032,261 @@ Mixins are added to the `text` field sent to the LLM, but not to `displayText` s
 
 ---
 
+## 6. BACKEND PROMPT PROCESSING
+
+### Location
+`internal/completions/types/types.go`
+
+### Description
+The backend Go service processes and transforms prompts before sending them to LLM providers. This includes message format conversion, legacy prompt handling, and provider-specific adaptations.
+
+### Message Structure
+
+#### Message Types
+```go
+const HUMAN_MESSAGE_SPEAKER = "human"
+const ASSISTANT_MESSAGE_SPEAKER = "assistant"
+const SYSTEM_MESSAGE_SPEAKER = "system"
+
+type Message struct {
+    Speaker string `json:"speaker"`
+    Text    string `json:"text"`
+}
+```
+
+**Valid Speakers:**
+- `human` - Messages from the user
+- `assistant` - Messages from Cody
+- `system` - System instructions and preambles
+
+---
+
+### Legacy Message Conversion
+
+#### Purpose
+Convert older message formats to the modern system message format, ensuring compatibility with newer LLM APIs that support dedicated system messages.
+
+#### Function: `ConvertFromLegacyMessages(messages []Message)`
+
+**Transformation Rules:**
+
+**Rule 1: Convert Legacy System Prompts**
+```
+IF: First message is human AND starts with "You are Cody, an AI"
+THEN:
+  - Change speaker to "system"
+  - Skip the next message (assistant acknowledgment)
+```
+
+**Before:**
+```json
+[
+  {"speaker": "human", "text": "You are Cody, an AI-powered coding assistant..."},
+  {"speaker": "assistant", "text": "I understand."},
+  {"speaker": "human", "text": "Explain this code..."}
+]
+```
+
+**After:**
+```json
+[
+  {"speaker": "system", "text": "You are Cody, an AI-powered coding assistant..."},
+  {"speaker": "human", "text": "Explain this code..."}
+]
+```
+
+**Rule 2: Remove Empty Final Assistant Messages**
+```
+IF: Last message is assistant AND text is empty
+THEN: Omit the message
+```
+
+**Rule 3: Trim Trailing Whitespace**
+```
+IF: Last message is assistant
+THEN: Remove trailing whitespace from text
+```
+
+**Rule 4: Remove Unanswered Questions**
+```
+IF: Assistant message in middle has empty text
+THEN: Omit both the empty assistant message AND the preceding human message
+```
+
+This prevents sending incomplete conversation turns to the LLM.
+
+---
+
+### Request Parameters
+
+#### CompletionRequestParameters Structure
+```go
+type CompletionRequestParameters struct {
+    Messages          []Message  // The conversation history
+    MaxTokensToSample int        // Maximum tokens in response
+    Temperature       float32    // Randomness (0.0-1.0+)
+    StopSequences     []string   // Sequences that stop generation
+    TopK              int        // Top-K sampling
+    TopP              float32    // Nucleus sampling threshold
+    Stream            *bool      // Enable streaming responses
+}
+```
+
+**Temperature:**
+- `0.0` - Deterministic, always picks most likely token
+- `0.5` - Balanced creativity and consistency
+- `1.0+` - More creative, more random
+
+**TopP (Nucleus Sampling):**
+- `0.1` - Only consider top 10% probability mass
+- `0.9` - Consider top 90% probability mass
+
+**TopK:**
+- Limits sampling to top K tokens by probability
+
+---
+
+### Provider-Specific Prompt Handling
+
+Different LLM providers require different prompt formats. The backend handles these conversions automatically.
+
+#### Anthropic (Claude)
+
+**File:** `internal/completions/client/anthropic/prompt.go`
+
+**Format:** Native messages API with system parameter
+```json
+{
+  "model": "claude-3-5-sonnet-20241022",
+  "system": "You are Cody...",
+  "messages": [
+    {"role": "user", "content": "Explain this code..."},
+    {"role": "assistant", "content": "This code..."}
+  ]
+}
+```
+
+**Conversion:**
+- `human` → `user`
+- `assistant` → `assistant`
+- `system` → Extracted to separate `system` parameter
+
+---
+
+#### Google (Gemini)
+
+**File:** `internal/completions/client/google/prompt.go`
+
+**Format:** Contents array with role and parts
+```json
+{
+  "contents": [
+    {"role": "user", "parts": [{"text": "System: You are Cody...\n\nExplain this code..."}]},
+    {"role": "model", "parts": [{"text": "This code..."}]}
+  ]
+}
+```
+
+**Conversion:**
+- `human` → `user`
+- `assistant` → `model`
+- `system` → Prepended to first user message (Gemini doesn't have native system messages in some versions)
+
+---
+
+#### AWS Bedrock
+
+**File:** `internal/completions/client/awsbedrock/prompt.go`
+
+**Format:** Depends on the underlying model (Claude, etc.)
+
+Bedrock acts as a proxy to various models, so prompt format depends on which model is being used through Bedrock.
+
+---
+
+#### Fireworks AI
+
+**File:** `internal/completions/client/fireworks/prompt.go`
+
+**Format:** OpenAI-compatible messages format
+```json
+{
+  "messages": [
+    {"role": "system", "content": "You are Cody..."},
+    {"role": "user", "content": "Explain this code..."},
+    {"role": "assistant", "content": "This code..."}
+  ]
+}
+```
+
+**Conversion:**
+- `human` → `user`
+- `assistant` → `assistant`
+- `system` → `system`
+
+---
+
+### Model Configuration
+
+#### ModelConfigInfo
+```go
+type ModelConfigInfo struct {
+    Provider Provider  // The LLM provider (Anthropic, Google, etc.)
+    Model    Model     // Specific model (claude-3-5-sonnet, gemini-pro, etc.)
+}
+```
+
+**Purpose:** Stores information about which LLM provider and model to use for a request.
+
+---
+
+### Completions Version
+
+```go
+type CompletionsVersion int
+
+const (
+    CompletionsVersionLegacy CompletionsVersion = 0
+    CompletionsV1            CompletionsVersion = 1
+)
+```
+
+**Purpose:** Tracks API version for backward compatibility.
+- `CompletionsVersionLegacy`: Old format with human/assistant preambles
+- `CompletionsV1`: Modern format with system messages
+
+---
+
+### Implementation Notes
+
+**Prompt Prefixes:**
+Different providers may use different prefixes for human/assistant messages in text completion models:
+- Anthropic Claude: `\n\nHuman:` and `\n\nAssistant:`
+- Custom models may define their own
+
+**Streaming:**
+Most providers support streaming responses where tokens are sent incrementally. The backend handles this via the `Stream` parameter and `SendCompletionEvent` callback.
+
+**Error Handling:**
+The backend validates:
+- Message speaker is valid (`human`, `assistant`, or `system`)
+- Required fields are present
+- Model is supported and authorized
+
+---
+
+## SUMMARY
+
+This document covers all AI prompts used in Sourcegraph Cody:
+
+1. **System Prompts & Preambles** - Define Cody's identity and behavior
+2. **Default Slash Commands** - Built-in commands like `/doc`, `/explain`, `/test`, `/smell`
+3. **Recipe-Based Prompts** - Programmatic operations with dynamic context
+4. **Context Templates** - Format code, files, and metadata for prompts
+5. **Prompt Mixins** - Cross-cutting concerns like language localization
+6. **Backend Processing** - Message transformation and provider-specific handling
+
+All prompts work together to create a cohesive AI coding assistant experience, with the frontend generating rich context and the backend ensuring compatibility across different LLM providers.
+
+---
+
