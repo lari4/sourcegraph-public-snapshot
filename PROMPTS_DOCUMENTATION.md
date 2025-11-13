@@ -343,3 +343,342 @@ Commands specify which context they need (currentDir, currentFile, selection), a
 
 ---
 
+## 3. RECIPE-BASED PROMPTS
+
+### Location
+`client/cody-shared/src/chat/recipes/`
+
+### Description
+Recipes are programmatic implementations of specific AI-powered code operations. Unlike slash commands defined in JSON, recipes are TypeScript classes that dynamically construct prompts based on user selection and context. They handle complex logic like language detection, context gathering, and response formatting.
+
+### Prompts
+
+#### 3.1 Explain Code Detailed (`explain-code-detailed`)
+
+**File:** `explain-code-detailed.ts`
+
+**Purpose:** Provides a very detailed, ordered-list explanation of selected code with specific focus on unclear portions.
+
+**Context Handling:**
+- Includes selected text
+- Includes preceding text (for context)
+- Includes following text (for context)
+- Fetches related codebase context
+
+**Prompt Template:**
+
+```
+Please explain the following {languageName} code. Be very detailed and specific, and indicate when it is not clear to you what is going on. Format your response as an ordered list.
+```{languageName}
+{selectedCode}
+```
+Enclose code snippets with three backticks like so: ```.
+```
+
+**Example (for Python):**
+```
+Please explain the following Python code. Be very detailed and specific, and indicate when it is not clear to you what is going on. Format your response as an ordered list.
+```python
+def calculate_fibonacci(n):
+    if n <= 1:
+        return n
+    return calculate_fibonacci(n-1) + calculate_fibonacci(n-2)
+```
+Enclose code snippets with three backticks like so: ```.
+```
+
+---
+
+#### 3.2 Explain Code High Level (`explain-code-high-level`)
+
+**File:** `explain-code-high-level.ts`
+
+**Purpose:** Provides a high-level overview focusing only on essential details for overall understanding.
+
+**Context Handling:**
+- Includes selected text
+- Includes preceding/following text
+- Fetches related codebase context
+
+**Prompt Template:**
+
+```
+Explain the following {languageName} code at a high level. Only include details that are essential to an overall understanding of what's happening in the code.
+```{languageName}
+{selectedCode}
+```
+Enclose code snippets with three backticks like so: ```.
+```
+
+---
+
+#### 3.3 Find Code Smells (`find-code-smells`)
+
+**File:** `find-code-smells.ts`
+
+**Purpose:** Identifies code smells, potential bugs, and unhandled errors with specific suggestions.
+
+**Context Handling:**
+- Uses maximum available context window (no additional files attached)
+- Analyzes only the selected code
+
+**Prompt Template:**
+
+```
+Find code smells, potential bugs, and unhandled errors in my {languageName} code:
+
+```{languageName}
+{selectedCode}
+```
+
+List maximum five of them as a list (if you have more in mind, mention that these are the top five), with a short context, reasoning, and suggestion on each.
+If you have no ideas because the code looks fine, feel free to say that it already looks fine.
+```
+
+**Output Requirements:**
+- Maximum 5 issues (top priority if more exist)
+- Each with: context, reasoning, suggestion
+- Acknowledgment if code looks fine
+
+---
+
+#### 3.4 Generate Docstring (`generate-docstring`)
+
+**File:** `generate-docstring.ts`
+
+**Purpose:** Generates language-specific documentation comments for selected code.
+
+**Language-Specific Styles:**
+- **Java:** JavaDoc format
+- **Python:** Docstring with multi-line string (`"""`)
+- **JavaScript/TypeScript:** JSDoc format (`/*`)
+- **Go:** Line comments (`//`)
+- Other languages: Default to language conventions
+
+**Context Handling:**
+- Includes selected text
+- Includes preceding/following text
+- Fetches related codebase context
+
+**Prompt Template:**
+
+```
+Generate a comment documenting the parameters and functionality of the following {languageName} code:
+```{languageName}
+{selectedCode}
+```
+Only generate the documentation, do not generate the code. {additionalInstructions} Enclose code snippets with three backticks like so: ```.
+```
+
+**Additional Instructions by Language:**
+- **Java:** "Use the JavaDoc documentation style to generate a Java comment."
+- **Python:** "Use a Python docstring to generate a Python multi-line string."
+- **Other:** "Use the {languageName} documentation style to generate a {languageName} comment."
+
+**Assistant Response Prefix:**
+```
+Here is the generated documentation:
+```{extension}
+{docStart}
+```
+
+Where `docStart` is:
+- Java/JS/TS: `/*`
+- Python: `"""\n`
+- Go: `// `
+
+---
+
+#### 3.5 Generate Unit Test (`generate-unit-test`)
+
+**File:** `generate-test.ts`
+
+**Purpose:** Generates unit tests for selected code.
+
+**Context Handling:**
+- Includes selected text
+- Includes preceding/following text
+- Fetches related codebase context (to detect test frameworks)
+
+**Prompt Template:**
+
+```
+Generate a unit test in {languageName} for the following code:
+```{extension}
+{selectedCode}
+```
+Enclose code snippets with three backticks like so: ```.
+```
+
+**Assistant Response Prefix:**
+```
+Here is the generated unit test:
+```{extension}
+```
+
+**Note:** This is a simpler version compared to the `/test` slash command. The slash command version includes more detailed instructions about framework detection and coverage.
+
+---
+
+#### 3.6 Improve Variable Names (`improve-variable-names`)
+
+**File:** `improve-variable-names.ts`
+
+**Purpose:** Refactors variable names to be more descriptive while keeping code as drop-in replacement.
+
+**Context Handling:**
+- Includes selected text
+- Includes preceding/following text
+- Fetches related codebase context
+
+**Prompt Template:**
+
+```
+Improve the variable names in this {languageName} code by replacing the variable names with new identifiers which succinctly capture the purpose of the variable. We want the new code to be a drop-in replacement, so do not change names bound outside the scope of this code, like function names or members defined elsewhere. Only change the names of local variables and parameters:
+
+```{extension}
+{selectedCode}
+```
+Enclose code snippets with three backticks like so: ```.
+```
+
+**Constraints:**
+- Drop-in replacement (no breaking changes)
+- Only rename local variables and parameters
+- Do NOT rename:
+  - Function names
+  - Class names
+  - Members defined elsewhere
+  - External dependencies
+
+**Assistant Response Prefix:**
+```
+Here is the improved code:
+```{extension}
+```
+
+---
+
+#### 3.7 Translate to Language (`translate-to-language`)
+
+**File:** `translate.ts`
+
+**Purpose:** Translates code from one programming language to another.
+
+**User Interaction:**
+- Displays quick-pick menu with target languages
+- User selects target language from list
+
+**Supported Languages:**
+- C, C++, C#, Clojure, Dart, Elixir, Elm, Erlang, Go, Haskell, Java, JavaScript, Julia, Kotlin, Lua, MATLAB, Objective-C, OCaml, Perl, PHP, Python, R, Ruby, Rust, Scala, Shell, Swift, TypeScript, Visual Basic
+
+**Prompt Template:**
+
+```
+Translate the following code into {targetLanguage}
+```
+{selectedCode}
+```
+```
+
+**Assistant Response Prefix:**
+```
+Here is the code translated to {targetLanguage}:
+```{markdownID}
+```
+
+---
+
+#### 3.8 Chat Question (`chat-question`)
+
+**File:** `chat-question.ts`
+
+**Purpose:** General-purpose chat interaction with intelligent context selection.
+
+**Special Features:**
+- **Intent Detection:** Uses `IntentDetector` to determine if codebase or editor context is needed
+- **Single-Word Filtering:** Skips context for short inputs like "hey", "hi", "why"
+- **First Interaction:** Always includes codebase context on first message
+- **Smart Context:** Dynamically decides what context to include based on query
+
+**Context Selection Logic:**
+
+1. **Check if text is too short** (single word):
+   - If yes: Return no context (likely a greeting or follow-up)
+
+2. **Determine if codebase context required:**
+   - First interaction: Always YES
+   - Subsequent: Ask `IntentDetector.isCodebaseContextRequired(text)`
+   - If YES: Fetch relevant code from codebase via embeddings/keyword search
+
+3. **Determine if editor context required:**
+   - Ask `IntentDetector.isEditorContextRequired(text)`
+   - If YES: Include visible content from active editor
+
+4. **Include selection if available:**
+   - Always include selected text if user has selection
+
+**Prompt Template:**
+
+The prompt is simply the user's question. Context is added as separate context messages:
+
+```
+{userQuestion}
+```
+
+**Context Messages Structure:**
+- Codebase context (if needed): Relevant code snippets from repository
+- Editor context (if needed): Currently visible file content
+- Selection context (if available): Selected code
+
+---
+
+### Recipe Helper Constants
+
+**File:** `helpers.ts`
+
+#### Markdown Format Prompt
+```
+Enclose code snippets with three backticks like so: ```.
+```
+
+**Purpose:** Instructs AI to use proper markdown code formatting.
+
+#### Extension to Language Mapping
+Maps file extensions to human-readable language names:
+- `.py` → Python
+- `.js` → Javascript
+- `.ts` → Typescript
+- `.jsx` → JSX
+- `.tsx` → TSX
+- `.go` → Go
+- `.java` → Java
+- `.rb` → Ruby
+- `.rs` → Rust
+- `.cpp` → C++
+- `.cs` → C#
+- And more...
+
+---
+
+### Implementation Notes
+
+**Text Truncation:**
+All recipes truncate text to fit within token limits:
+- `MAX_RECIPE_INPUT_TOKENS`: Maximum tokens for selected code
+- `MAX_RECIPE_SURROUNDING_TOKENS`: Maximum tokens for preceding/following text
+
+**Context Messages:**
+Recipes generate `ContextMessage[]` which are separate from the main prompt. These messages provide:
+- Related code from codebase (via embeddings)
+- Preceding/following text for better understanding
+- Editor context and selections
+
+**Response Prefixes:**
+Many recipes include `assistantResponsePrefix` to:
+- Start the response in a consistent format
+- Begin markdown code blocks
+- Set language formatting
+
+---
+
