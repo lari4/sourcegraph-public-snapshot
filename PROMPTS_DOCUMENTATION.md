@@ -152,3 +152,194 @@ Custom preambles can be provided via the `customPreamble` parameter, allowing ov
 
 ---
 
+## 2. DEFAULT SLASH COMMANDS
+
+### Location
+`client/cody-shared/src/chat/prompts/default-prompts.json`
+`client/cody-shared/src/chat/prompts/templates.ts`
+
+### Description
+These are built-in slash commands that users can invoke by typing `/command` in the Cody chat. Each command has a specific prompt that guides the AI to perform a particular task. These commands are automatically available in all Cody installations.
+
+### Prompts
+
+#### 2.1 `/doc` - Generate Code Documentation
+
+**Purpose:** Automatically generates documentation comments for selected code using language-appropriate documentation styles.
+
+**Context Required:**
+- Current directory
+- Selected code
+
+**Language-Specific Styles:**
+- JavaDoc for `.java` files
+- Python docstrings for `.py` files
+- JSDoc for JavaScript/TypeScript
+- And other language-appropriate styles
+
+```
+Generate a comment documenting the parameters and functionality for the selected code. Only generate the documentation for the selected code, do not generate the code. Use the same documentation style in the file of the selected code to generate the comments. Pay attention to the file path of the selected code to make sure the comments are generated for the correct language. For example, use the JavaDoc documentation style to generate comments for .java files, or Python docstring using Python multi-line string for .py files.
+```
+
+---
+
+#### 2.2 `/explain` - Explain Code
+
+**Purpose:** Provides beginner-friendly explanations of what selected code does.
+
+**Context Required:**
+- Current file
+
+**Target Audience:** Beginner programmers who just learned language features and basic syntax.
+
+**Explanation Structure:**
+1. Purpose of the code
+2. Input(s) it takes
+3. Output(s) it produces
+4. How it achieves its purpose
+5. Important logic flows or data transformations
+
+```
+Explain what the selected code does in simple terms. Assume the audience is a beginner programmer who has just learned the language features and basic syntax. Focus on explaining: 1) The purpose of the code 2) What input(s) it takes 3) What output(s) it produces 4) How it achieves its purpose through the logic and algorithm. 5) Any important logic flows or data transformations happening. Use simple language a beginner could understand. Include enough detail to give a full picture of what the code aims to accomplish without getting too technical. Format the explanation in coherent paragraphs, using proper punctuation and grammar. Write the explanation assuming no prior context about the code is known. Do not make assumptions about variables or functions not shown in the shared code. Start the answer with the name of the code that is being explained.
+```
+
+---
+
+#### 2.3 `/test` - Generate Unit Tests
+
+**Purpose:** Generates comprehensive unit test suites for selected code, automatically detecting test frameworks and following existing patterns.
+
+**Context Required:**
+- Current directory
+- Current file
+- Selected code
+
+**Capabilities:**
+- Detects existing test frameworks
+- Identifies test libraries in use
+- Checks for existing tests to avoid duplication
+- Generates complete, runnable tests with imports
+- Covers edge cases and key functionality
+- Includes mocks only if detected in shared code
+
+**Output Requirements:**
+- Full completed code in a single markdown codeblock
+- All necessary imports included
+- No fragments or TODOs
+- No repetition of existing tests
+
+```
+Review the shared code context and configurations to identify the test framework and libraries in use. Then, generate a suite of multiple unit tests for the functions in <selected> using the detected test framework and libraries. Be sure to import the function being tested. Follow the same patterns as any shared context. Only add packages, imports, dependencies, and assertions if they are used in the shared code. Pay attention to the file path of each shared context to see if test for <selected> already exists. If one exists, focus on generating new unit tests for uncovered cases. If none are detected, import common unit test libraries for {languageName}. Focus on validating key functionality with simple and complete assertions. Only include mocks if one is detected in the shared code. Before writing the tests, identify which test libraries and frameworks to import, e.g. 'No new imports needed - using existing libs' or 'Importing test framework that matches shared context usage' or 'Importing the defined framework', etc. Then briefly summarize test coverage and any limitations. At the end, enclose the full completed code for the new unit tests, including all necessary imports, in a single markdown codeblock. No fragments or TODO. The new tests should validate expected functionality and cover edge cases for <selected> with all required imports, including importing the function being tested. Do not repeat existing tests.
+```
+
+---
+
+#### 2.4 `/smell` - Find Code Smells
+
+**Purpose:** Analyzes code for code smells, bugs, readability issues, performance problems, and security concerns.
+
+**Context Required:** None (inline analysis of provided code)
+
+**Analysis Areas:**
+- Code smells
+- Readability
+- Maintainability
+- Performance
+- Security
+
+**Output Format:**
+- Up to 5 constructive suggestions
+- Brief explanation of potential benefits for each
+- Summary of overall code quality
+- If no issues: "There are no errors."
+
+**Rules:**
+- Do not list issues already addressed in the given code
+- Focus on constructive suggestions
+- Align with best practices
+
+```
+Please review and analyze the {languageName} code I have selected and identify potential areas for improvement related to code smells, readability, maintainability, performance, security, etc. Do not list issues already addressed in the given code. Focus on providing up to 5 constructive suggestions that could make the code more robust, efficient, or align with best practices. For each suggestion, provide a brief explanation of the potential benefits. After listing any recommendations, summarize if you found notable opportunities to enhance the code quality overall or if the code generally follows sound design principles. If no issues found, reply 'There are no errors.'
+```
+
+---
+
+### Additional Prompt Components (templates.ts)
+
+#### 2.5 Instruction Prompt
+
+**Purpose:** Establishes constraints for how Cody should answer questions and generate code.
+
+**Key Rules:**
+- Base answers on shared context only
+- Don't suggest breaking changes to working code
+- Don't make assumptions or provide hypothetical examples
+- Generate full workable code
+
+```
+Please follow these rules when answering my questions:
+- Your answers and suggestions should based on the shared context only.
+- Do not suggest anything that would break the working code.
+- Do not make any assumptions and provide any misleading or hypothetical examples.
+- All generated code should be full workable code.
+
+<questions>{humanInput}</questions>
+```
+
+---
+
+#### 2.6 Prevent Hallucinations Rule
+
+**Purpose:** Explicitly instructs Cody to admit when it doesn't know something rather than guessing.
+
+```
+Answer the questions only if you know the answer or can make a well-informed guess, else tell me you don't know it.
+```
+
+---
+
+#### 2.7 Context Acknowledgment Messages
+
+**Purpose:** Standard responses that Cody uses to acknowledge different types of context provided by the user.
+
+**Terminal Output:**
+```
+Noted. I will answer your next question based on this terminal output with other code you shared.
+```
+
+**Selection:**
+```
+Noted. I will refer to this code you selected in the editor to answer your question.
+```
+
+**File:**
+```
+Noted. I will refer to this codebase file you are looking at to answer you next question for the code in the <selected> tags.
+```
+
+**File List:**
+```
+Noted. I will refer to this list of files from the {fileName} directory of your codebase to answer your next question.
+```
+
+**package.json:**
+```
+Noted. I will use the right libraries/framework already setup in your codebase for your questions.
+```
+
+---
+
+### Implementation Notes
+
+**Variable Substitution:**
+These prompts use template variables that are replaced at runtime:
+- `{languageName}` - The programming language being used
+- `{fileName}` - The name of the file being referenced
+- `{humanInput}` - The user's question or input
+- `<selected>` - XML-style tags marking selected code
+
+**Context System:**
+Commands specify which context they need (currentDir, currentFile, selection), and the system automatically gathers and includes this information when executing the command.
+
+---
+
