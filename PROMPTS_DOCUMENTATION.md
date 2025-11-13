@@ -682,3 +682,353 @@ Many recipes include `assistantResponsePrefix` to:
 
 ---
 
+## 4. CONTEXT TEMPLATES
+
+### Location
+`client/cody-shared/src/prompt/templates.ts`
+
+### Description
+Context templates define how different types of code context are formatted and injected into prompts. These templates ensure consistent formatting of file paths, code snippets, repository names, and other contextual information.
+
+### Templates
+
+#### 4.1 Code Context Template
+
+**Purpose:** Format code snippets with file path and language identification.
+
+**Without Repository:**
+```
+Use following code snippet from file `{filePath}`:
+```{language}
+{text}
+```
+```
+
+**With Repository:**
+```
+Use following code snippet from file `{filePath}` in repository `{repoName}`:
+```{language}
+{text}
+```
+```
+
+**Function:** `populateCodeContextTemplate(code, filePath, repoName?)`
+
+---
+
+#### 4.2 Precise Context Template (Symbol Definitions)
+
+**Purpose:** Format symbol definitions from code graph/LSP with location information.
+
+```
+The symbol '{symbol}' is defined in the file {filePath} as:
+```{language}
+{text}
+```
+```
+
+**Function:** `populatePreciseCodeContextTemplate(symbol, filePath, code)`
+
+**Use Case:** When providing definitions for functions, classes, variables from symbol search or code intelligence.
+
+---
+
+#### 4.3 Markdown/Text Context Template
+
+**Purpose:** Format markdown or plain text file content.
+
+**Without Repository:**
+```
+Use the following text from file `{filePath}`:
+{text}
+```
+
+**With Repository:**
+```
+Use the following text from file `{filePath}` in repository `{repoName}`:
+{text}
+```
+
+**Function:** `populateMarkdownContextTemplate(markdown, filePath, repoName?)`
+
+---
+
+#### 4.4 Current Editor Code Template
+
+**Purpose:** Indicate that a file is currently open in the editor and provide its content.
+
+**Without Repository:**
+```
+I have the `{filePath}` file opened in my editor. Use following code snippet from file `{filePath}`:
+```{language}
+{code}
+```
+```
+
+**With Repository:**
+```
+I have the `{filePath}` file from the repository `{repoName}` opened in my editor. Use following code snippet from file `{filePath}` in repository `{repoName}`:
+```{language}
+{code}
+```
+```
+
+**Function:** `populateCurrentEditorContextTemplate(code, filePath, repoName?)`
+
+**Special Handling:** Automatically uses markdown template for `.md` files.
+
+---
+
+#### 4.5 Current Editor Selected Code Template
+
+**Purpose:** Format code that the user has selected in their editor.
+
+**Without Repository:**
+```
+Here is the selected {language} code from file path `{filePath}`: Use following code snippet from file `{filePath}`:
+```{language}
+{code}
+```
+```
+
+**With Repository:**
+```
+Here is the selected code from file `{filePath}` in the {repoName} repository, written in {language}: Use following code snippet from file `{filePath}` in repository `{repoName}`:
+```{language}
+{code}
+```
+```
+
+**Function:** `populateCurrentEditorSelectedContextTemplate(code, filePath, repoName?)`
+
+---
+
+#### 4.6 Selected Code Context Template (with XML tags)
+
+**Purpose:** Mark selected code with `<selected>` XML tags for precise identification.
+
+**Without Repository:**
+```
+"My selected {languageName} code from file `{filePath}`:
+<selected>
+{code}
+</selected>
+```
+
+**With Repository:**
+```
+"My selected {languageName} code from file `{filePath}` in `{repoName}` repository:
+<selected>
+{code}
+</selected>
+```
+
+**Function:** `populateCurrentSelectedCodeContextTemplate(code, filePath, repoName?)`
+
+**Use Case:** When it's important to distinguish selected code from surrounding context.
+
+---
+
+#### 4.7 Current File Context Template (with surrounding code)
+
+**Purpose:** Provide selected code with preceding and following text for better context.
+
+```
+My selected code from file path `{filePath}` in <selected> tags:
+{precedingText}<selected>{selectedText}</selected>{followingText}
+```
+
+**Function:** `populateCurrentFileFromEditorSelectionContextTemplate(selection, filePath)`
+
+**Features:**
+- Includes code before selection (truncated to fit)
+- Includes selected code with `<selected>` tags
+- Includes code after selection (truncated to fit)
+- Automatically balances token usage between preceding/following text
+
+---
+
+#### 4.8 Diagnostics Context Template
+
+**Purpose:** Format compiler errors, warnings, or linter messages with associated code.
+
+```
+Use the following {type} from the code snippet in the file `{filePath}`
+{type}: {message}
+Code snippet:
+```{language}
+{code}
+```
+```
+
+**Function:** `populateCurrentEditorDiagnosticsTemplate(diagnostic, filePath)`
+
+**Variables:**
+- `{type}`: "error", "warning", "information", etc.
+- `{message}`: The diagnostic message text
+- `{code}`: Code snippet where diagnostic occurs
+
+---
+
+#### 4.9 Terminal Output Context Template
+
+**Purpose:** Format command-line output for inclusion in context.
+
+```
+Here is the output returned from the terminal.
+{output}
+```
+
+**Function:** `populateTerminalOutputContextTemplate(output)`
+
+**Use Case:** When user shares terminal output for debugging or analysis.
+
+---
+
+#### 4.10 Directory File List Template
+
+**Purpose:** Provide a list of files from a directory.
+
+**For specific directory:**
+```
+Here is a list of files from the directory contains {fileName} in my codebase: {fileList}
+```
+
+**For root directory:**
+```
+Here is a list of files from the root codebase directory: {fileList}
+```
+
+**Function:** `populateListOfFilesContextTemplate(fileList, fileName)`
+
+---
+
+#### 4.11 File Imports Template
+
+**Purpose:** List imports/dependencies used by a file.
+
+```
+{fileName} has imported the folowing: {importList}
+```
+
+**Function:** `populateImportListContextTemplate(importList, fileName)`
+
+**Use Case:** Understanding dependencies and suggesting compatible code.
+
+---
+
+### Implementation Notes
+
+**Automatic Language Detection:**
+All templates that include code snippets automatically detect the programming language from file extension for proper syntax highlighting.
+
+**Markdown Handling:**
+Files with `.md` or `.markdown` extensions are automatically formatted using markdown templates instead of code templates.
+
+**Token Management:**
+Templates work with truncation functions to ensure context fits within model token limits:
+- Selected text is truncated to `MAX_RECIPE_INPUT_TOKENS`
+- Surrounding text is truncated to `MAX_RECIPE_SURROUNDING_TOKENS`
+- Full file context is truncated to `MAX_CURRENT_FILE_TOKENS`
+
+---
+
+## 5. PROMPT MIXINS (Cross-Cutting Concerns)
+
+### Location
+`client/cody-shared/src/prompt/prompt-mixin.ts`
+
+### Description
+Prompt mixins are reusable instruction snippets that are automatically prepended to prompts to handle cross-cutting concerns. They allow adding global instructions without modifying individual prompts.
+
+### How It Works
+
+Mixins are prepended to the **human message text** (but not the displayText shown to user) before sending to the LLM.
+
+**Example Flow:**
+```
+Original prompt: "Explain this code"
+With mixin applied: "(Reply in en-AU) \n\nExplain this code"
+```
+
+### Mixin Types
+
+#### 5.1 Language Mixin
+
+**Purpose:** Instruct Cody to reply in a specific language (locale).
+
+**Function:** `languagePromptMixin(languageCode)`
+
+**Prompt Format:**
+
+```
+(Reply as Cody, a coding assistant developed by Sourcegraph, in the language with RFC5646/ISO language code "{languageCode}")
+```
+
+**Example Usage:**
+- `languagePromptMixin("en-AU")` → Reply in Australian English
+- `languagePromptMixin("fr")` → Reply in French
+- `languagePromptMixin("ja")` → Reply in Japanese
+
+**Design Note:** The mixin ends with a redirection to prevent Cody from responding to the language instruction itself.
+
+---
+
+#### 5.2 Custom Mixins
+
+**Purpose:** Add any custom instruction that should apply to all prompts.
+
+**Function:** `newPromptMixin(text)`
+
+**Example Use Cases:**
+```typescript
+// Add a constraint to all responses
+newPromptMixin("Always include time complexity analysis for algorithms")
+
+// Set a tone for all interactions
+newPromptMixin("Be encouraging and supportive in your explanations")
+
+// Add a formatting preference
+newPromptMixin("Use British English spelling")
+```
+
+---
+
+### Mixin Management
+
+**Global Mixins:**
+```typescript
+PromptMixin.add(mixin)  // Adds to global set, persists across interactions
+```
+
+**Custom Mixins (Replaceable):**
+```typescript
+PromptMixin.addCustom(mixin)  // Replaces previous custom mixin
+```
+
+**Applying Mixins:**
+```typescript
+PromptMixin.mixInto(humanMessage)  // Prepends all mixins to the message
+```
+
+---
+
+### Implementation Notes
+
+**Order of Application:**
+1. Global mixins (added via `add()`)
+2. Custom mixin (added via `addCustom()`)
+3. Original prompt text
+
+**Invisible to User:**
+Mixins are added to the `text` field sent to the LLM, but not to `displayText` shown in the UI. Users don't see the mixin instructions in their chat history.
+
+**Use Cases:**
+- Language localization
+- Consistent formatting preferences
+- Global constraints or guidelines
+- Enterprise-specific instructions
+- Accessibility requirements
+
+---
+
