@@ -248,3 +248,318 @@ The main components are:
 
 ---
 
+## 2. RECIPE EXECUTION PIPELINE
+
+### Overview
+Recipes are specialized operations for code-related tasks like explaining code, generating tests, or improving variable names. They follow a structured pipeline with specific context requirements.
+
+### Pipeline Flow
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    USER TRIGGERS RECIPE                                      │
+│  Via:                                                                        │
+│  - Menu action (e.g., right-click → "Explain Code")                        │
+│  - Keyboard shortcut                                                         │
+│  - Button in UI                                                              │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ Recipe ID (e.g., "explain-code-detailed")
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    RECIPE CLASS INSTANTIATION                                │
+│  Location: client/cody-shared/src/chat/recipes/                            │
+│                                                                              │
+│  Examples:                                                                   │
+│  - ExplainCodeDetailed                                                       │
+│  - GenerateDocstring                                                         │
+│  - GenerateTest                                                              │
+│  - FindCodeSmells                                                            │
+│  - ImproveVariableNames                                                      │
+│  - TranslateToLanguage                                                       │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ RecipeContext
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    GET EDITOR SELECTION                                      │
+│  Location: RecipeContext.editor                                             │
+│                                                                              │
+│  editor.getActiveTextEditorSelectionOrEntireFile()                          │
+│                                                                              │
+│  Returns:                                                                    │
+│  {                                                                           │
+│    selectedText: string,        // The selected code                        │
+│    precedingText: string,       // Code before selection                    │
+│    followingText: string,       // Code after selection                     │
+│    fileName: string,            // File path                                │
+│    repoName?: string,           // Repository name                          │
+│    revision?: string            // Git revision                             │
+│  }                                                                           │
+│                                                                              │
+│  IF no selection: Show warning & abort                                      │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ Selection data
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    TEXT TRUNCATION                                           │
+│  Location: client/cody-shared/src/prompt/truncation.ts                     │
+│                                                                              │
+│  Apply token limits:                                                         │
+│  - selectedText → truncateText(text, MAX_RECIPE_INPUT_TOKENS)              │
+│  - precedingText → truncateTextStart(text, MAX_RECIPE_SURROUNDING_TOKENS)  │
+│  - followingText → truncateText(text, MAX_RECIPE_SURROUNDING_TOKENS)       │
+│                                                                              │
+│  Typical limits:                                                             │
+│  - MAX_RECIPE_INPUT_TOKENS: 2048 tokens                                    │
+│  - MAX_RECIPE_SURROUNDING_TOKENS: 1024 tokens                              │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ Truncated texts
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    LANGUAGE DETECTION                                        │
+│  Location: client/cody-shared/src/chat/recipes/helpers.ts                  │
+│                                                                              │
+│  getFileExtension(fileName) → "ts"                                          │
+│  getNormalizedLanguageName(extension) → "TypeScript"                        │
+│                                                                              │
+│  Extension mapping:                                                          │
+│  - .py → Python                                                             │
+│  - .ts → TypeScript                                                         │
+│  - .java → Java                                                             │
+│  - .go → Go                                                                 │
+│  - etc.                                                                      │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ Language name & extension
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    PROMPT CONSTRUCTION                                       │
+│                                                                              │
+│  Recipe builds specific prompt, e.g., for ExplainCodeDetailed:             │
+│                                                                              │
+│  promptMessage = `                                                           │
+│    Please explain the following ${languageName} code.                       │
+│    Be very detailed and specific, and indicate when it is                   │
+│    not clear to you what is going on.                                       │
+│    Format your response as an ordered list.                                 │
+│    \`\`\`${extension}                                                       │
+│    ${truncatedSelectedText}                                                  │
+│    \`\`\`                                                                   │
+│    Enclose code snippets with three backticks like so: \`\`\`.             │
+│  `                                                                           │
+│                                                                              │
+│  displayText = Simplified version shown to user                             │
+│  assistantPrefix = Optional response prefix                                 │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ Prompt message
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    CONTEXT GATHERING (if needed)                             │
+│  Location: client/cody-shared/src/codebase-context/                        │
+│                                                                              │
+│  Most recipes fetch additional context:                                     │
+│                                                                              │
+│  getContextMessagesFromSelection(                                            │
+│    truncatedSelectedText,                                                    │
+│    truncatedPrecedingText,                                                   │
+│    truncatedFollowingText,                                                   │
+│    selection,                                                                │
+│    codebaseContext                                                           │
+│  )                                                                           │
+│                                                                              │
+│  Steps:                                                                      │
+│  1. Search codebase for code similar to selection                           │
+│     → codebaseContext.getContextMessages(selectedText, {numCodeResults: 4}) │
+│                                                                              │
+│  2. Add preceding/following text as context                                 │
+│     → Formatted with populateCodeContextTemplate()                          │
+│                                                                              │
+│  Returns: ContextMessage[]                                                  │
+│                                                                              │
+│  Note: Some recipes (like FindCodeSmells) skip this to maximize            │
+│        tokens available for the code being analyzed.                        │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ Context messages
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    CREATE INTERACTION                                        │
+│  Location: client/cody-shared/src/chat/transcript/interaction.ts           │
+│                                                                              │
+│  new Interaction(                                                            │
+│    humanMessage: {                                                           │
+│      speaker: "human",                                                       │
+│      text: promptMessage,                                                    │
+│      displayText: displayText                                                │
+│    },                                                                        │
+│    assistantMessage: {                                                       │
+│      speaker: "assistant",                                                   │
+│      prefix: assistantPrefix,      // e.g., "Here is the explanation:\n"   │
+│      text: assistantPrefix                                                   │
+│    },                                                                        │
+│    fullContext: Promise.resolve(contextMessages),                           │
+│    usedContextFiles: []                                                      │
+│  )                                                                           │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ Interaction object
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    ADD TO TRANSCRIPT                                         │
+│                                                                              │
+│  Transcript stores conversation history:                                    │
+│  - All human messages                                                        │
+│  - All assistant responses                                                   │
+│  - Associated context                                                        │
+│                                                                              │
+│  Used for:                                                                   │
+│  - Follow-up questions                                                       │
+│  - Conversation continuity                                                   │
+│  - Context retention                                                         │
+└────────────────────────────────┬────────────────────────────────────────────┘
+                                 │
+                                 │ Messages + context
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    SEND TO BACKEND & STREAM RESPONSE                         │
+│  [Same as Chat Question Pipeline]                                           │
+│                                                                              │
+│  Backend receives:                                                           │
+│  - Preamble (system messages)                                               │
+│  - Context messages                                                          │
+│  - Recipe-specific prompt                                                    │
+│                                                                              │
+│  LLM generates response with recipe-specific format                         │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Recipe-Specific Variations
+
+#### Explain Code Recipes
+```
+┌──────────────────────────┐
+│  explain-code-detailed   │  → "Be very detailed, format as ordered list"
+│  explain-code-high-level │  → "High level, only essential details"
+└──────────────────────────┘
+       │
+       ├─ Both include: selected text + surrounding code + related context
+       └─ Both use: CODE_CONTEXT_TEMPLATE for formatting
+```
+
+#### Generate Documentation
+```
+┌──────────────────────┐
+│  generate-docstring  │
+└──────────┬───────────┘
+           │
+           ├─ Language-specific instructions:
+           │  • Java → "Use JavaDoc style"
+           │  • Python → "Use Python docstring"
+           │  • Go → "Use line comments"
+           │
+           └─ Assistant prefix starts markdown block:
+              "Here is the generated documentation:\n```java\n/*"
+```
+
+#### Generate Test
+```
+┌──────────────────┐
+│  generate-test   │
+└────────┬─────────┘
+         │
+         ├─ Includes current directory context (to detect test framework)
+         ├─ Includes current file (to understand imports)
+         ├─ Includes selected code
+         │
+         └─ LLM infers test framework from context:
+            → Jest, Mocha, pytest, JUnit, Go testing, etc.
+```
+
+#### Code Quality Recipes
+```
+┌────────────────────────┐
+│  find-code-smells      │  → Lists up to 5 issues
+│  improve-variable-names│  → Suggests better names (drop-in replacement)
+└────────────────────────┘
+       │
+       └─ Minimal context (focus on selected code)
+          → Maximizes tokens for analysis
+```
+
+### Example: Explain Code Detailed
+
+**User Action:**
+```
+1. Select code:
+   function calculateTotal(items) {
+     return items.reduce((sum, item) => sum + item.price, 0);
+   }
+
+2. Right-click → "Explain Code (Detailed)"
+```
+
+**Pipeline Execution:**
+
+**Step 1: Get Selection**
+```typescript
+{
+  selectedText: "function calculateTotal(items) {...}",
+  fileName: "src/utils/calculator.ts",
+  precedingText: "import { Item } from './types';\n\n",
+  followingText: "\n\nexport { calculateTotal };"
+}
+```
+
+**Step 2: Language Detection**
+```
+Extension: "ts"
+Language: "TypeScript"
+```
+
+**Step 3: Construct Prompt**
+```
+Please explain the following TypeScript code. Be very detailed and specific...
+```typescript
+function calculateTotal(items) {
+  return items.reduce((sum, item) => sum + item.price, 0);
+}
+```
+```
+
+**Step 4: Gather Context**
+```
+// Finds related code from codebase:
+- src/types/Item.ts (definition of Item)
+- src/services/cart.service.ts (uses calculateTotal)
+```
+
+**Step 5: Send to LLM**
+```json
+{
+  "messages": [
+    {"speaker": "system", "text": "You are Cody..."},
+    {"speaker": "human", "text": "Use following code from src/types/Item.ts..."},
+    {"speaker": "assistant", "text": "Noted."},
+    {"speaker": "human", "text": "Please explain the following TypeScript code..."}
+  ]
+}
+```
+
+**Step 6: Receive Response**
+```
+1. This is a function that calculates the total price of items
+2. It takes an array of items as a parameter
+3. It uses the reduce() array method to sum all prices
+4. The reduce function starts with 0 as initial value
+5. For each item, it adds item.price to the running sum
+6. Finally returns the total sum
+
+This is a concise functional approach to calculating totals.
+```
+
+---
+
